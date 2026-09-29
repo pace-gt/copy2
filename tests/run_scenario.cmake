@@ -45,9 +45,24 @@ execute_process(
           --crawlers 4 --transfers 2 --finish-processors 2
           ${flags_list}
           ${WORKDIR}/src ${WORKDIR}/dest
+  OUTPUT_VARIABLE copy2_out
+  ERROR_VARIABLE copy2_err
   RESULT_VARIABLE rc)
+set(copy2_log "${copy2_out}${copy2_err}")
+if(copy2_log)
+  message(STATUS "copy2 output:\n${copy2_log}")
+endif()
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "copy2 exited with ${rc}")
+endif()
+# A correct run never emits these markers. They indicate over-reads (stale
+# nbytes), stranded/failed AIO, or a readback hash mismatch -- all real bugs
+# even when copy2 still exits 0 and happens to produce correct bytes.
+string(REGEX MATCH "read missed bytes|aio request failed|hash mismatch"
+       io_error "${copy2_log}")
+if(io_error)
+  message(FATAL_ERROR "copy2 reported an I/O error (\"${io_error}\"); "
+                      "workdir kept at ${WORKDIR}")
 endif()
 
 # ---- 3. verify -------------------------------------------------------------

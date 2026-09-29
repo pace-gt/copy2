@@ -49,12 +49,19 @@ PROFILES = {
         n_hardlink_groups=2,
         hardlink_group_size=3,
         sizes=[0, 1, 511, 512, 513, 4096, 4097, 100_000, 1 << 20, (1 << 20) + 123],
-        # (name, block-pattern); 'D' = 1MiB data block, 'H' = 1MiB hole block.
+        # (name, block-pattern, tail); block chars: D=data, H=hole, Z=zero-bytes.
         sparse_specs=[
-            ("zero",  "HHHH"),   # entirely holes
-            ("end",   "DDHH"),   # hole at the end
-            ("begin", "HHDD"),   # hole at the beginning
-            ("multi", "DHDHD"),  # multiple interior holes
+            ("zero",  "HHHH", None),   # entirely holes
+            ("end",   "DDHH", None),   # hole at the end
+            ("begin", "HHDD", None),   # hole at the beginning
+            ("multi", "DHDHD", None),  # multiple interior holes
+            # hole immediately before a partial final block: exercises reading
+            # the last (short) block after a SEEK_DATA jump.
+            ("hole_then_partial", "H", ("D", 512 * 1024)),
+            # a block of explicitly-written zeros (allocated, seen as data by
+            # SEEK_DATA) before real data: with --sparse the zero block must be
+            # skipped without corrupting --readback verification.
+            ("zeroblock_then_data", "ZD", None),
         ],
     ),
     "medium": dict(
@@ -69,11 +76,13 @@ PROFILES = {
             1 << 20, (1 << 20) + 123, 5 << 20, (9 << 20) + 777,
         ],
         sparse_specs=[
-            ("zero",   "HHHH"),       # entirely holes
-            ("end",    "DDDHHH"),     # hole at the end
-            ("begin",  "HHHDDD"),     # hole at the beginning
-            ("multi",  "DHDHDHD"),    # multiple interior holes
-            ("mixed",  "HDHHDDH"),    # holes at both ends + interior
+            ("zero",   "HHHH", None),       # entirely holes
+            ("end",    "DDDHHH", None),     # hole at the end
+            ("begin",  "HHHDDD", None),     # hole at the beginning
+            ("multi",  "DHDHDHD", None),    # multiple interior holes
+            ("mixed",  "HDHHDDH", None),    # holes at both ends + interior
+            ("hole_then_partial", "HH", ("D", 512 * 1024)),
+            ("zeroblock_then_data", "ZDZD", None),
         ],
     ),
 }
@@ -110,24 +119,41 @@ def _write_file(path: str, size: int, global_seed: int, key: str) -> None:
         f.write(_det_bytes(global_seed, key, size))
 
 
-def _write_pattern_file(path: str, pattern: str, global_seed: int,
-                        key: str) -> None:
+def _write_pattern_file(path: str, pattern: str, global_seed: int, key: str,
+                        tail: tuple[str, int] | None = None) -> None:
     """Create a genuinely sparse file from a block pattern.
 
-    ``pattern`` is a string of 'D' (data) and 'H' (hole) characters; each
-    character describes one _SPARSE_BLOCK-sized block. Data blocks get
-    deterministic content; hole blocks are left unwritten (real holes). This
-    lets us place holes at the beginning, the end, or interleaved.
+    ``pattern`` is a string of block descriptors, each one _SPARSE_BLOCK-sized:
+      'D' -- deterministic data block
+      'H' -- hole (left unwritten -- a real hole)
+      'Z' -- a block of *explicitly written* zero bytes (allocated data that
+             reads as zero; SEEK_DATA treats it as data, unlike a hole)
+
+    ``tail`` optionally appends one final, sub-block-sized segment
+    ``(kind, size)`` with kind in {'D','H','Z'}. Use it to make the file size a
+    non-multiple of the block size (a partial final block).
     """
     block = _SPARSE_BLOCK
+
+    def _seg(f, off, kind, size, subkey):
+        if kind == "D":
+            f.seek(off)
+            f.write(_det_bytes(global_seed, subkey, size))
+        elif kind == "Z":
+            f.seek(off)
+            f.write(b"\x00" * size)
+        elif kind != "H":
+            raise ValueError(f"bad pattern char {kind!r} in {pattern!r}")
+
     with open(path, "wb") as f:
         for i, ch in enumerate(pattern):
-            if ch == "D":
-                f.seek(i * block)
-                f.write(_det_bytes(global_seed, f"{key}:blk{i}", block))
-            elif ch != "H":
-                raise ValueError(f"bad pattern char {ch!r} in {pattern!r}")
-        f.truncate(len(pattern) * block)
+            _seg(f, i * block, ch, block, f"{key}:blk{i}")
+        size = len(pattern) * block
+        if tail is not None:
+            tkind, tsize = tail
+            _seg(f, size, tkind, tsize, f"{key}:tail")
+            size += tsize
+        f.truncate(size)
 
 
 def _det_mode(global_seed: int, key: str, is_dir: bool) -> int:
@@ -219,10 +245,12 @@ def generate_src(root: str, global_seed: int, profile: dict) -> None:
         os.symlink(target, link_abs)
 
     # Genuinely sparse files (holes preserved on disk) to exercise --sparse,
-    # covering holes at the beginning, the end, and multiple interior holes.
-    for name, pattern in profile.get("sparse_specs", []):
+    # covering holes at the beginning, the end, multiple interior holes, a
+    # partial final block after a hole, and explicit zero blocks.
+    for name, pattern, tail in profile.get("sparse_specs", []):
         rel = f"sparse_{name}.bin"
-        _write_pattern_file(os.path.join(root, rel), pattern, global_seed, rel)
+        _write_pattern_file(os.path.join(root, rel), pattern, global_seed, rel,
+                            tail)
 
     _stamp_tree(root, global_seed)
 

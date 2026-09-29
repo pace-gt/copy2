@@ -3,12 +3,17 @@
 #include "queue.h"
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <semaphore.h>
+#include <sys/types.h>
 
 struct Opts {
     std::string src, dest;
 
     std::string dataDir = ".copy2";
+
+    std::optional<uid_t> force_uid;
+    std::optional<gid_t> force_gid;
 
     size_t allocatorMemSize, allocatorDiskSize;
     size_t threadMemSize;

@@ -272,6 +272,34 @@ inline void schedulerScheduleBlockCopyJob(CopyScheduler *sched,
         return;
     }
 
+    static std::atomic<bool> seekDataSupported = true;
+    if (sharedState->opts.sparse &&
+        seekDataSupported.load(std::memory_order_relaxed)) {
+        off_t dataOff = lseek(fileJob->srcFd, blockJob->offset, SEEK_DATA);
+        spdlog::trace("{} lseek(SEEK_DATA) -> {}", *blockJob, (long)dataOff);
+        if (dataOff < 0 && errno == ENXIO) {
+            size_t remaining =
+                blockCount(fileJob->stx.stx_size, fileJob->blockSize) -
+                blockJob->jobno;
+            schedulerClearBlockCopyJob(sched, sharedState, fileJob, blockJob);
+            fileJob->nBlockJobsFinished += remaining;
+
+            return;
+        } else if (dataOff >= 0) {
+            size_t dataJobno = (size_t)dataOff / fileJob->blockSize;
+            if (dataJobno > blockJob->jobno) {
+                fileJob->nBlockJobsFinished += dataJobno - blockJob->jobno;
+                blockJob->jobno = dataJobno;
+                blockJob->offset = fileJob->blockSize * dataJobno;
+            }
+        } else {
+            spdlog::warn("lseek(SEEK_DATA) unsupported on src filesystem, "
+                         "disabling sparse hole-skipping: {}",
+                         strerror(errno));
+            seekDataSupported.store(false, std::memory_order_relaxed);
+        }
+    }
+
     blockJob->nbytes = std::min(
         fileJob->blockSize, (size_t)fileJob->stx.stx_size - blockJob->offset);
     if (!dataPreallocated) {
@@ -393,10 +421,16 @@ inline void schedulerUpdateBlockCopyJob(CopyScheduler *sched,
             fileJob->nBlockJobsScheduled--;
             fileJob->nBlockJobsFinished++;
 
-            schedulerClearBlockCopyJob(sched, sharedState, fileJob, blockJob,
-                                       true);
-            schedulerScheduleBlockCopyJob(sched, sharedState, fileJob, blockJob,
-                                          true);
+            if (fileJob->nBlockJobsScheduled + fileJob->nBlockJobsFinished <
+                blockCount(fileJob->stx.stx_size, fileJob->blockSize)) {
+                schedulerClearBlockCopyJob(sched, sharedState, fileJob, blockJob,
+                                           true);
+                schedulerScheduleBlockCopyJob(sched, sharedState, fileJob,
+                                              blockJob, true);
+            } else {
+                schedulerClearBlockCopyJob(sched, sharedState, fileJob,
+                                           blockJob);
+            }
         }
     } else if (blockJob->status != 0 && blockJob->status != EINPROGRESS) {
 
@@ -764,6 +798,9 @@ int processNonDir(StringPartRef path, std::optional<dev_t> dev,
         return 1;
     }
 
+    stx.stx_uid = sharedState->opts.force_uid.value_or(stx.stx_uid);
+    stx.stx_gid = sharedState->opts.force_gid.value_or(stx.stx_gid);
+
     struct statx destStx = {};
     if (statx_wrapper(sharedState, dstFDGuard.fd(), name, AT_SYMLINK_NOFOLLOW,
                       STATX_BASIC_STATS, &destStx) < 0) {
@@ -972,6 +1009,9 @@ int processDir(StringPartRef path, std::optional<dev_t> dev,
                       strerror(errno));
         return -1;
     }
+
+    stx.stx_uid = sharedState->opts.force_uid.value_or(stx.stx_uid);
+    stx.stx_gid = sharedState->opts.force_gid.value_or(stx.stx_gid);
 
     dev_t thisdev = makedev(stx.stx_dev_major, stx.stx_dev_minor);
     if (!dev) {
@@ -1491,6 +1531,8 @@ int main(int argc, char *argv[]) {
     cli.add_option("--max-FDs", opts.maxFDs,
                    "maximum number of open file descriptors allowed")
         ->default_val(60000);
+    cli.add_option("--uid", opts.force_uid, "force uid to provided number");
+    cli.add_option("--gid", opts.force_gid, "force gid to provided number");
 #ifndef NDEBUG
     cli.add_option("--tests", opts.runTests, "should we run tests?")
         ->default_val(false);

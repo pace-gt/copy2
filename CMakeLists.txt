@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(pace-migration-utils)
+project(copy2)
 
 if(CMAKE_EXPORT_COMPILE_COMMANDS)
   set(CMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
@@ -93,15 +93,15 @@ install(TARGETS
     copy2
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-install(FILES ${CMAKE_SOURCE_DIR}/../README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}" COMPONENT Documentation)
+install(FILES ${CMAKE_SOURCE_DIR}/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}" COMPONENT Documentation)
 
 # --- Packaging Logic ---
 
 # Set package metadata
-set(CPACK_PACKAGE_NAME "pace-migration-utils")
+set(CPACK_PACKAGE_NAME "copy2")
 set(CPACK_PACKAGE_VENDOR "PACE")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Tools to transfer data and verify transfers")
-set(CPACK_PACKAGE_VERSION "4.0.0")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Data transfer tool")
+set(CPACK_PACKAGE_VERSION "4.0.1")
 set(CPACK_PACKAGE_RELEASE 1)
 set(CPACK_PACKAGE_CONTACT "alambert48@gatech.edu")
 # set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
