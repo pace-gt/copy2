@@ -191,7 +191,16 @@ reroll:
                       srcInode);
 
         bool wrongInode = destInode != hinfo->destInode;
-        if (!destExists || wrongInode) {
+        // A non-first look must never transfer on its own: the root (first
+        // look) is the only entry that transfers data. If this link's dest is
+        // missing, points at the wrong inode, or is stale (origShouldTransfer),
+        // route it through the relink/pending path instead of transferring it
+        // independently. Otherwise two hardlinks sharing a src inode would both
+        // be enqueued and both call hlinkStateHandleTransfer for the same
+        // inode, tripping assert(!hlinkinfo->transferred). Queuing/relinking is
+        // also required because the root's partial->rename breaks the shared
+        // hardlink, so siblings must be relinked to the root afterwards.
+        if (!destExists || wrongInode || origShouldTransfer) {
             thread_local size_t linkRootBufSize = 4096;
             thread_local AllocRef linkRootBuf =
                 AllocatorAllocate(alloc, linkRootBufSize);
@@ -525,16 +534,21 @@ void hlinkStateHandleTransfer(SharedState *sharedState,
             curRef = prevRef;
         }
 
-        hlinkinfo->nlinkRC--;
+        // this transfer resolves the root itself (1) plus every pending link
+        // we just applied (*nFinishedInc). Pending links were queued without
+        // decrementing nlinkRC, so account for them all here. This runs while
+        // holding hlinkinfo->lock, so no concurrent relink can interleave
+        // before the refcount is updated.
+        hlinkinfo->nlinkRC -= *nFinishedInc + 1;
         if (!hlinkinfo->nlinkRC) {
             hlinkinfo->lock.unlock();
             pthread_rwlock_unlock(&state->lock);
             pthread_rwlock_wrlock(&state->lock); // promote lock
             if (readPair(state->wrTxn, state->env, state->forwardTableCache,
-                         state->forwardTable, destInode, &hlinkinfoRef)) {
+                         state->forwardTable, srcInode, &hlinkinfoRef)) {
                 hlinkinfo->lock.lock();
-                deletePair(state, state->wrTxn, state->env, state->revTable,
-                           state->revTableCache, srcInode);
+                deletePair(state, state->wrTxn, state->env, state->forwardTable,
+                           state->forwardTableCache, srcInode);
                 AllocatorFree(alloc, hlinkinfoRef);
                 hlinkinfoRef = {};
                 hlinkinfo = NULL;
