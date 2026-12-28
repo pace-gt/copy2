@@ -114,6 +114,11 @@ copy2 --allocator-mem-size=40GB --copy-buffer-size=30GB --max-block-size=8MB --c
 ## Contributors:
 Aiden Lambert (Developer)
 Deepa Phanish (Advisor)
+
+## Publications
+* Lambert, A. and Panish, D., 2026. Copy2: Efficient Data Transfer in High Performance Environments. In *Proceedings of the Practice and Experience in Advanced Research Computing 2026: Resilient Roots+ Empowered Communities* (pp. 1-3). [https://dl.acm.org/doi/pdf/10.1145/3785462.3815832](https://dl.acm.org/doi/pdf/10.1145/3785462.3815832)
+* Lambert, A., Jezghani, A. and Phanish, D., 2026, November. Copy2: Data Sync Tool for High Performance Storages. In *SC26-W: Workshops of the International Conference for High Performance Computing, Networking, Storage and Analysis* (pp. 2552-2560). IEEE Computer Society. [https://www.computer.org/csdl/proceedings-article/sc-w/2026/122100c552/2lkuGz92swM](https://www.computer.org/csdl/proceedings-article/sc-w/2026/122100c552/2lkuGz92swM)
+* Phanish, D. (2026) “Architecting Multi-Petabyte Data Migration in a Live HPC Environment: From Strategy to Execution”. *SIGHPC Systems Professionals Workshop at SC26 (HPCSYSPROS26)*, Zenodo. Available at: [https://doi.org/10.5281/zenodo.25390858](https://doi.org/10.5281/zenodo.25390858).
  
 ## Acknowledgement
 PACE, Georgia Institute of Technology
